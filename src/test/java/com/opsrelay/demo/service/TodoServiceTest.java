@@ -69,6 +69,12 @@ public class TodoServiceTest {
         assertEquals("Updated title", repository.lastSavedTitle);
     }
 
+    @Test
+    public void testDeleteCompletedDelegatesToRepository() {
+        repository.completedToDelete = 3;
+        assertEquals(3, service.deleteCompleted());
+    }
+
     private void assertBlankTitleRejected(String rawTitle) {
         try {
             service.createTodo(rawTitle);
@@ -88,9 +94,15 @@ public class TodoServiceTest {
 
     private static class RecordingRepository extends TodoRepository {
         String lastSavedTitle;
+        int completedToDelete;
 
         RecordingRepository() {
             super(null);
+        }
+
+        @Override
+        public int deleteCompleted() {
+            return completedToDelete;
         }
 
         @Override

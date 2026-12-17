@@ -65,4 +65,30 @@ public class TodoRepositoryTest {
         assertFalse(repo2.findById(first.getId()).isPresent());
         assertEquals(1, repo2.findAll().size());
     }
+
+    @Test
+    public void testDeleteCompletedKeepsActiveTodos() throws Exception {
+        File dbFile = new File(temporaryFolder.newFolder("deletecompleteddb"), "todos.db");
+        DatabaseManager db = new DatabaseManager(dbFile.getAbsolutePath());
+        db.initialize();
+        TodoRepository repo = new TodoRepository(db);
+
+        assertEquals(0, repo.deleteCompleted());
+
+        Todo active = repo.create("Still active");
+        Todo completedOne = repo.create("Completed one");
+        Todo completedTwo = repo.create("Completed two");
+        repo.update(completedOne.getId(), null, Boolean.TRUE);
+        repo.update(completedTwo.getId(), null, Boolean.TRUE);
+
+        assertEquals(2, repo.deleteCompleted());
+        assertEquals(0, repo.deleteCompleted());
+
+        List<Todo> remaining = repo.findAll();
+        assertEquals(1, remaining.size());
+        assertEquals(active.getId(), remaining.get(0).getId());
+        assertFalse(remaining.get(0).isCompleted());
+        assertFalse(repo.findById(completedOne.getId()).isPresent());
+        assertFalse(repo.findById(completedTwo.getId()).isPresent());
+    }
 }

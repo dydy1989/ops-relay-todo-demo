@@ -19,6 +19,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Type;
 import java.net.HttpURLConnection;
+import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -154,7 +155,62 @@ public class TodoServerTest {
         assertEquals(404, missing.status);
     }
 
+    @Test
+    public void testEditPreservesStateAndClearCompletedEndpoint() throws Exception {
+        Todo active = createTodo("Active item");
+        Todo completed = createTodo("Completed item");
+        Todo toggled = gson.fromJson(
+                request("POST", "/api/todos/" + completed.getId() + "/toggle", null).body,
+                Todo.class);
+        assertTrue(toggled.isCompleted());
+        String originalCreatedAt = toggled.getCreatedAt();
+
+        // PATCH editing just the title keeps completed flag and createdAt
+        HttpResponse patchResp = request("PATCH", "/api/todos/" + completed.getId(),
+                "{\"title\":\"  Renamed item  \"}");
+        assertEquals(200, patchResp.status);
+        Todo patched = gson.fromJson(patchResp.body, Todo.class);
+        assertEquals("Renamed item", patched.getTitle());
+        assertTrue(patched.isCompleted());
+        assertEquals(originalCreatedAt, patched.getCreatedAt());
+
+        // Cancel-before-confirm behavior: nothing is removed until DELETE is sent
+        HttpResponse listBeforeClear = request("GET", "/api/todos", null);
+        List<Todo> beforeClear = gson.fromJson(listBeforeClear.body, TODO_LIST_TYPE);
+        assertEquals(2, beforeClear.size());
+
+        // Clear completed removes only completed todos
+        HttpResponse clearResp = request("DELETE", "/api/todos/completed", null);
+        assertEquals(200, clearResp.status);
+        assertTrue(clearResp.body.contains("\"deleted\":1"));
+
+        HttpResponse listAfterClear = request("GET", "/api/todos", null);
+        List<Todo> afterClear = gson.fromJson(listAfterClear.body, TODO_LIST_TYPE);
+        assertEquals(1, afterClear.size());
+        assertEquals(active.getId(), afterClear.get(0).getId());
+        assertFalse(afterClear.get(0).isCompleted());
+
+        // Clearing again with no completed todos is a safe no-op
+        HttpResponse clearAgain = request("DELETE", "/api/todos/completed", null);
+        assertEquals(200, clearAgain.status);
+        assertTrue(clearAgain.body.contains("\"deleted\":0"));
+
+        // Unsupported method on bulk endpoint
+        HttpResponse wrongMethod = request("GET", "/api/todos/completed", null);
+        assertEquals(405, wrongMethod.status);
+    }
+
+    private Todo createTodo(String title) throws IOException {
+        HttpResponse response = request("POST", "/api/todos", "{\"title\":\"" + title + "\"}");
+        assertEquals(201, response.status);
+        return gson.fromJson(response.body, Todo.class);
+    }
+
     private HttpResponse request(String method, String path, String jsonBody) throws IOException {
+        if ("PATCH".equals(method)) {
+            // HttpURLConnection rejects PATCH on JDK 8, so send it over a raw socket.
+            return requestWithRawPatch(path, jsonBody);
+        }
         HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + path).openConnection();
         conn.setRequestMethod(method);
         conn.setConnectTimeout(5000);
@@ -172,6 +228,51 @@ public class TodoServerTest {
         String body = stream != null ? readAll(stream) : "";
         conn.disconnect();
         return new HttpResponse(status, body);
+    }
+
+    private HttpResponse requestWithRawPatch(String path, String jsonBody) throws IOException {
+        byte[] bodyBytes = jsonBody == null
+                ? new byte[0]
+                : jsonBody.getBytes(StandardCharsets.UTF_8);
+        String headers = "PATCH " + path + " HTTP/1.1\r\n"
+                + "Host: 127.0.0.1:" + server.getPort() + "\r\n"
+                + "Content-Type: application/json; charset=UTF-8\r\n"
+                + "Content-Length: " + bodyBytes.length + "\r\n"
+                + "Connection: close\r\n\r\n";
+        try (Socket socket = new Socket("127.0.0.1", server.getPort())) {
+            socket.setSoTimeout(5000);
+            OutputStream os = socket.getOutputStream();
+            os.write(headers.getBytes(StandardCharsets.US_ASCII));
+            os.write(bodyBytes);
+            os.flush();
+
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            InputStream in = socket.getInputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            byte[] raw = out.toByteArray();
+            int headerEnd = -1;
+            for (int i = 0; i + 3 < raw.length; i++) {
+                if (raw[i] == '\r' && raw[i + 1] == '\n'
+                        && raw[i + 2] == '\r' && raw[i + 3] == '\n') {
+                    headerEnd = i;
+                    break;
+                }
+            }
+            if (headerEnd < 0) {
+                throw new IOException("Malformed HTTP response");
+            }
+            String head = new String(raw, 0, headerEnd, StandardCharsets.US_ASCII);
+            String statusLine = head.split("\r\n", 2)[0];
+            String[] statusParts = statusLine.split(" ");
+            int status = Integer.parseInt(statusParts[1]);
+            String body = new String(raw, headerEnd + 4, raw.length - headerEnd - 4,
+                    StandardCharsets.UTF_8);
+            return new HttpResponse(status, body);
+        }
     }
 
     private String repeat(String value, int count) {

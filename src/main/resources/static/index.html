@@ -180,6 +180,12 @@
             text-decoration: line-through;
             color: var(--muted);
         }
+        .todo-actions {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            flex-shrink: 0;
+        }
         .delete-btn {
             border: none;
             background: transparent;
@@ -194,11 +200,151 @@
             background: var(--danger-soft);
             color: var(--danger-hover);
         }
+        .edit-btn {
+            border: none;
+            background: transparent;
+            color: var(--primary);
+            cursor: pointer;
+            font-size: 13px;
+            padding: 4px 8px;
+            border-radius: 6px;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+        .edit-btn:hover {
+            background: var(--primary-soft);
+            color: var(--primary-hover);
+        }
+        .edit-input {
+            flex: 1;
+            min-width: 0;
+            padding: 7px 10px;
+            font-size: 15px;
+            color: var(--text);
+            background: var(--card);
+            border: 1px solid var(--primary);
+            border-radius: 6px;
+            outline: none;
+            box-shadow: 0 0 0 3px var(--primary-ring);
+        }
+        .save-btn,
+        .cancel-btn {
+            border: 1px solid var(--border);
+            background: var(--card);
+            color: var(--muted);
+            cursor: pointer;
+            font-size: 13px;
+            padding: 4px 8px;
+            border-radius: 6px;
+            transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+        }
+        .cancel-btn:hover {
+            background: var(--primary-soft);
+            color: var(--primary);
+        }
+        .save-btn {
+            border-color: var(--primary);
+            background: var(--primary);
+            color: var(--on-primary);
+        }
+        .save-btn:hover {
+            background: var(--primary-hover);
+            border-color: var(--primary-hover);
+            color: var(--on-primary);
+        }
         .empty {
             text-align: center;
             color: var(--muted);
             padding: 28px 0;
             font-size: 14px;
+        }
+        .list-footer {
+            display: flex;
+            justify-content: flex-end;
+            margin-top: 14px;
+            padding-top: 14px;
+            border-top: 1px solid var(--border);
+        }
+        .clear-completed-btn {
+            padding: 8px 14px;
+            font-size: 13px;
+            font-weight: 500;
+            border: 1px solid var(--danger-border);
+            border-radius: 8px;
+            background: var(--card);
+            color: var(--danger);
+            cursor: pointer;
+            transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+        }
+        .clear-completed-btn:hover:not(:disabled) {
+            background: var(--danger-soft);
+            color: var(--danger-hover);
+        }
+        .clear-completed-btn:disabled {
+            border-color: var(--border);
+            background: var(--card);
+            color: var(--muted);
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(30, 27, 75, 0.45);
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+            z-index: 10;
+        }
+        .modal-overlay.open {
+            display: flex;
+        }
+        .modal {
+            width: 100%;
+            max-width: 360px;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            box-shadow: var(--shadow);
+            padding: 22px;
+        }
+        .modal h2 {
+            margin: 0 0 10px;
+            font-size: 17px;
+            color: var(--text);
+        }
+        .modal p {
+            margin: 0 0 20px;
+            font-size: 14px;
+            color: var(--muted);
+            line-height: 1.5;
+        }
+        .modal-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+        }
+        .modal-actions .cancel-btn,
+        .modal-actions .danger-btn {
+            padding: 8px 14px;
+            font-size: 13px;
+            border-radius: 8px;
+        }
+        .modal-actions .cancel-btn {
+            border-color: var(--border);
+            color: var(--text);
+        }
+        .danger-btn {
+            border: 1px solid var(--danger);
+            background: var(--danger);
+            color: var(--on-primary);
+            cursor: pointer;
+            font-weight: 500;
+            transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+        .danger-btn:hover {
+            background: var(--danger-hover);
+            border-color: var(--danger-hover);
         }
     </style>
 </head>
@@ -223,17 +369,37 @@
     </div>
 
     <ul class="todo-list" id="todoList"></ul>
+
+    <div class="list-footer">
+        <button type="button" class="clear-completed-btn" id="clearCompletedBtn">清理已完成</button>
+    </div>
+</div>
+
+<div class="modal-overlay" id="confirmModal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+        <h2 id="confirmTitle">清理已完成待办？</h2>
+        <p id="confirmMessage">将永久清理全部已完成待办，此操作不可撤销。</p>
+        <div class="modal-actions">
+            <button type="button" class="cancel-btn" id="confirmCancelBtn">取消</button>
+            <button type="button" class="danger-btn" id="confirmOkBtn">确认清理</button>
+        </div>
+    </div>
 </div>
 
 <script>
     let todos = [];
     let currentFilter = 'all';
+    let editingId = null;
 
     const todoListEl = document.getElementById('todoList');
     const statsEl = document.getElementById('stats');
     const errorBoxEl = document.getElementById('errorBox');
     const addFormEl = document.getElementById('addForm');
     const titleInputEl = document.getElementById('titleInput');
+    const clearCompletedBtnEl = document.getElementById('clearCompletedBtn');
+    const confirmModalEl = document.getElementById('confirmModal');
+    const confirmCancelBtnEl = document.getElementById('confirmCancelBtn');
+    const confirmOkBtnEl = document.getElementById('confirmOkBtn');
 
     function showError(msg) {
         errorBoxEl.textContent = msg;
@@ -267,6 +433,7 @@
     function render() {
         const completedCount = todos.filter(t => t.completed).length;
         statsEl.textContent = '共 ' + todos.length + ' 项，已完成 ' + completedCount + ' 项';
+        clearCompletedBtnEl.disabled = completedCount === 0;
 
         const filtered = todos.filter(t => {
             if (currentFilter === 'active') return !t.completed;
@@ -284,8 +451,9 @@
         }
 
         filtered.forEach(todo => {
+            const isEditing = editingId === todo.id;
             const li = document.createElement('li');
-            li.className = 'todo-item' + (todo.completed ? ' completed' : '');
+            li.className = 'todo-item' + (todo.completed ? ' completed' : '') + (isEditing ? ' editing' : '');
 
             const left = document.createElement('div');
             left.className = 'todo-left';
@@ -293,14 +461,68 @@
             const checkbox = document.createElement('input');
             checkbox.type = 'checkbox';
             checkbox.checked = todo.completed;
+            checkbox.disabled = isEditing;
             checkbox.addEventListener('change', () => toggleTodo(todo.id));
+            left.appendChild(checkbox);
+
+            if (isEditing) {
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.className = 'edit-input';
+                input.maxLength = 50;
+                input.value = todo.title;
+                input.setAttribute('aria-label', '编辑待办标题');
+                input.addEventListener('keydown', e => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        saveEdit(todo.id, input.value);
+                    } else if (e.key === 'Escape') {
+                        cancelEdit();
+                    }
+                });
+                left.appendChild(input);
+                li.appendChild(left);
+
+                const actions = document.createElement('div');
+                actions.className = 'todo-actions';
+
+                const saveBtn = document.createElement('button');
+                saveBtn.type = 'button';
+                saveBtn.className = 'save-btn';
+                saveBtn.textContent = '保存';
+                saveBtn.addEventListener('click', () => saveEdit(todo.id, input.value));
+
+                const cancelBtn = document.createElement('button');
+                cancelBtn.type = 'button';
+                cancelBtn.className = 'cancel-btn';
+                cancelBtn.textContent = '取消';
+                cancelBtn.addEventListener('click', cancelEdit);
+
+                actions.appendChild(saveBtn);
+                actions.appendChild(cancelBtn);
+                li.appendChild(actions);
+
+                todoListEl.appendChild(li);
+                setTimeout(() => {
+                    input.focus();
+                    input.select();
+                }, 0);
+                return;
+            }
 
             const span = document.createElement('span');
             span.className = 'todo-title';
             span.textContent = todo.title;
-
-            left.appendChild(checkbox);
             left.appendChild(span);
+
+            const actions = document.createElement('div');
+            actions.className = 'todo-actions';
+
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'edit-btn';
+            editBtn.textContent = '编辑';
+            editBtn.addEventListener('click', () => startEdit(todo.id));
 
             const delBtn = document.createElement('button');
             delBtn.type = 'button';
@@ -308,10 +530,72 @@
             delBtn.textContent = '删除';
             delBtn.addEventListener('click', () => deleteTodo(todo.id));
 
+            actions.appendChild(editBtn);
+            actions.appendChild(delBtn);
             li.appendChild(left);
-            li.appendChild(delBtn);
+            li.appendChild(actions);
             todoListEl.appendChild(li);
         });
+    }
+
+    function startEdit(id) {
+        clearError();
+        editingId = id;
+        render();
+    }
+
+    function cancelEdit() {
+        clearError();
+        editingId = null;
+        render();
+    }
+
+    async function saveEdit(id, rawTitle) {
+        clearError();
+        const title = rawTitle.trim();
+        if (!title) {
+            showError('标题不能为空');
+            return;
+        }
+        if (title.length > 50) {
+            showError('标题长度不能超过 50 个字符');
+            return;
+        }
+        try {
+            await apiRequest('/api/todos/' + id, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title })
+            });
+            editingId = null;
+            await loadTodos();
+        } catch (err) {
+            showError(err.message);
+        }
+    }
+
+    function openClearConfirm() {
+        if (!todos.some(t => t.completed)) {
+            return;
+        }
+        confirmModalEl.classList.add('open');
+        confirmModalEl.setAttribute('aria-hidden', 'false');
+    }
+
+    function closeClearConfirm() {
+        confirmModalEl.classList.remove('open');
+        confirmModalEl.setAttribute('aria-hidden', 'true');
+    }
+
+    async function clearCompleted() {
+        clearError();
+        try {
+            await apiRequest('/api/todos/completed', { method: 'DELETE' });
+            editingId = null;
+            await loadTodos();
+        } catch (err) {
+            showError(err.message);
+        }
     }
 
     async function addTodo(title) {
@@ -361,6 +645,23 @@
             btn.classList.add('active');
             render();
         });
+    });
+
+    clearCompletedBtnEl.addEventListener('click', openClearConfirm);
+    confirmCancelBtnEl.addEventListener('click', closeClearConfirm);
+    confirmOkBtnEl.addEventListener('click', () => {
+        closeClearConfirm();
+        clearCompleted();
+    });
+    confirmModalEl.addEventListener('click', e => {
+        if (e.target === confirmModalEl) {
+            closeClearConfirm();
+        }
+    });
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && confirmModalEl.classList.contains('open')) {
+            closeClearConfirm();
+        }
     });
 
     loadTodos();

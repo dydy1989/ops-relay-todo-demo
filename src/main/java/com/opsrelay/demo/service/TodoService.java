@@ -47,6 +47,10 @@ public class TodoService {
         return repository.delete(id);
     }
 
+    public int deleteCompleted() {
+        return repository.deleteCompleted();
+    }
+
     private String validateTitle(String rawTitle) {
         if (rawTitle == null) {
             throw new IllegalArgumentException("标题不能为空");
