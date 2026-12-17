@@ -80,12 +80,30 @@ public class TodoServerTest {
 
     @Test
     public void testTodoApiLifecycleAndValidation() throws Exception {
-        // Validation error on blank title
+        // Validation error on blank title (Chinese message)
         HttpResponse badCreate = request("POST", "/api/todos", "{\"title\":\"   \"}");
         assertEquals(400, badCreate.status);
+        assertTrue(badCreate.body.contains("error"));
+        assertTrue(badCreate.body.contains("标题不能为空"));
 
-        // Create todo
-        HttpResponse createResp = request("POST", "/api/todos", "{\"title\":\"Buy milk\"}");
+        // Validation error when title exceeds 50 characters after trim
+        String overLimit = repeat("a", 51);
+        HttpResponse tooLongCreate = request("POST", "/api/todos", "{\"title\":\"  " + overLimit + "  \"}");
+        assertEquals(400, tooLongCreate.status);
+        assertTrue(tooLongCreate.body.contains("50"));
+        assertTrue(tooLongCreate.body.contains("标题长度不能超过"));
+
+        // Exact 50-character boundary is accepted and stored trimmed
+        String exactLimit = repeat("b", 50);
+        HttpResponse boundaryCreate = request("POST", "/api/todos", "{\"title\":\"  " + exactLimit + "  \"}");
+        assertEquals(201, boundaryCreate.status);
+        Todo boundaryTodo = gson.fromJson(boundaryCreate.body, Todo.class);
+        assertEquals(exactLimit, boundaryTodo.getTitle());
+        HttpResponse boundaryDelete = request("DELETE", "/api/todos/" + boundaryTodo.getId(), null);
+        assertEquals(200, boundaryDelete.status);
+
+        // Create todo (title is trimmed before saving)
+        HttpResponse createResp = request("POST", "/api/todos", "{\"title\":\"  Buy milk  \"}");
         assertEquals(201, createResp.status);
         Todo created = gson.fromJson(createResp.body, Todo.class);
         assertEquals("Buy milk", created.getTitle());
@@ -105,9 +123,21 @@ public class TodoServerTest {
         Todo toggled = gson.fromJson(toggleResp.body, Todo.class);
         assertTrue(toggled.isCompleted());
 
+        // Validation error on update with blank or overlong title
+        HttpResponse badUpdateBlank = request("PUT", "/api/todos/" + created.getId(),
+                "{\"title\":\"   \"}");
+        assertEquals(400, badUpdateBlank.status);
+        assertTrue(badUpdateBlank.body.contains("标题不能为空"));
+
+        HttpResponse badUpdateLong = request("PUT", "/api/todos/" + created.getId(),
+                "{\"title\":\"" + overLimit + "\"}");
+        assertEquals(400, badUpdateLong.status);
+        assertTrue(badUpdateLong.body.contains("50"));
+        assertTrue(badUpdateLong.body.contains("标题长度不能超过"));
+
         // Update todo via PUT
         HttpResponse updateResp = request("PUT", "/api/todos/" + created.getId(),
-                "{\"title\":\"Buy oat milk\",\"completed\":false}");
+                "{\"title\":\"  Buy oat milk  \",\"completed\":false}");
         assertEquals(200, updateResp.status);
         Todo updated = gson.fromJson(updateResp.body, Todo.class);
         assertEquals("Buy oat milk", updated.getTitle());
@@ -185,8 +215,60 @@ public class TodoServerTest {
         assertEquals("high", renamed.getPriority());
     }
 
+    @Test
+    public void testEditPreservesStateAndClearCompletedEndpoint() throws Exception {
+        Todo active = createTodo("Active item");
+        Todo completed = createTodo("Completed item");
+        Todo toggled = gson.fromJson(
+                request("POST", "/api/todos/" + completed.getId() + "/toggle", null).body,
+                Todo.class);
+        assertTrue(toggled.isCompleted());
+        String originalCreatedAt = toggled.getCreatedAt();
+
+        // PATCH editing just the title keeps completed flag and createdAt
+        HttpResponse patchResp = request("PATCH", "/api/todos/" + completed.getId(),
+                "{\"title\":\"  Renamed item  \"}");
+        assertEquals(200, patchResp.status);
+        Todo patched = gson.fromJson(patchResp.body, Todo.class);
+        assertEquals("Renamed item", patched.getTitle());
+        assertTrue(patched.isCompleted());
+        assertEquals(originalCreatedAt, patched.getCreatedAt());
+
+        // Cancel-before-confirm behavior: nothing is removed until DELETE is sent
+        HttpResponse listBeforeClear = request("GET", "/api/todos", null);
+        List<Todo> beforeClear = gson.fromJson(listBeforeClear.body, TODO_LIST_TYPE);
+        assertEquals(2, beforeClear.size());
+
+        // Clear completed removes only completed todos
+        HttpResponse clearResp = request("DELETE", "/api/todos/completed", null);
+        assertEquals(200, clearResp.status);
+        assertTrue(clearResp.body.contains("\"deleted\":1"));
+
+        HttpResponse listAfterClear = request("GET", "/api/todos", null);
+        List<Todo> afterClear = gson.fromJson(listAfterClear.body, TODO_LIST_TYPE);
+        assertEquals(1, afterClear.size());
+        assertEquals(active.getId(), afterClear.get(0).getId());
+        assertFalse(afterClear.get(0).isCompleted());
+
+        // Clearing again with no completed todos is a safe no-op
+        HttpResponse clearAgain = request("DELETE", "/api/todos/completed", null);
+        assertEquals(200, clearAgain.status);
+        assertTrue(clearAgain.body.contains("\"deleted\":0"));
+
+        // Unsupported method on bulk endpoint
+        HttpResponse wrongMethod = request("GET", "/api/todos/completed", null);
+        assertEquals(405, wrongMethod.status);
+    }
+
+    private Todo createTodo(String title) throws IOException {
+        HttpResponse response = request("POST", "/api/todos", "{\"title\":\"" + title + "\"}");
+        assertEquals(201, response.status);
+        return gson.fromJson(response.body, Todo.class);
+    }
+
     private HttpResponse request(String method, String path, String jsonBody) throws IOException {
         if ("PATCH".equalsIgnoreCase(method)) {
+            // Java 8's HttpURLConnection rejects PATCH, so send it over a raw socket.
             return rawRequest(method, path, jsonBody);
         }
         HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + path).openConnection();
@@ -209,7 +291,6 @@ public class TodoServerTest {
     }
 
     private HttpResponse rawRequest(String method, String path, String jsonBody) throws IOException {
-        // Java 8's HttpURLConnection rejects PATCH, so send the request over a raw socket.
         byte[] bodyBytes = jsonBody != null ? jsonBody.getBytes(StandardCharsets.UTF_8) : new byte[0];
         StringBuilder head = new StringBuilder();
         head.append(method).append(" ").append(path).append(" HTTP/1.1\r\n");
@@ -262,6 +343,14 @@ public class TodoServerTest {
             }
         }
         throw new IllegalStateException("Malformed HTTP response: missing header terminator");
+    }
+
+    private String repeat(String value, int count) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            sb.append(value);
+        }
+        return sb.toString();
     }
 
     private String readAll(InputStream is) throws IOException {

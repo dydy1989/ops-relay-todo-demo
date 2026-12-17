@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Optional;
 
 public class TodoService {
-    public static final int MAX_TITLE_LENGTH = 200;
+    public static final int MAX_TITLE_LENGTH = 50;
     private static final String INVALID_PRIORITY_MESSAGE = "Priority must be one of: high, medium, low";
 
     private final TodoRepository repository;
@@ -61,13 +61,20 @@ public class TodoService {
         return repository.delete(id);
     }
 
+    public int deleteCompleted() {
+        return repository.deleteCompleted();
+    }
+
     private String validateTitle(String rawTitle) {
-        if (rawTitle == null || rawTitle.trim().isEmpty()) {
-            throw new IllegalArgumentException("Title must not be blank");
+        if (rawTitle == null) {
+            throw new IllegalArgumentException("标题不能为空");
         }
         String trimmed = rawTitle.trim();
+        if (trimmed.isEmpty()) {
+            throw new IllegalArgumentException("标题不能为空");
+        }
         if (trimmed.length() > MAX_TITLE_LENGTH) {
-            throw new IllegalArgumentException("Title must be at most " + MAX_TITLE_LENGTH + " characters");
+            throw new IllegalArgumentException("标题长度不能超过 " + MAX_TITLE_LENGTH + " 个字符");
         }
         return trimmed;
     }

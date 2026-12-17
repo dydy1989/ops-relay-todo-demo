@@ -119,6 +119,18 @@ public class TodoServer {
                         rest = rest.substring(0, rest.length() - 1);
                     }
 
+                    if ("completed".equals(rest)) {
+                        if (!"DELETE".equals(method)) {
+                            sendError(exchange, 405, "Method not allowed");
+                            return;
+                        }
+                        int deletedCount = todoService.deleteCompleted();
+                        Map<String, Object> resp = new HashMap<String, Object>();
+                        resp.put("deleted", Integer.valueOf(deletedCount));
+                        sendJson(exchange, 200, resp);
+                        return;
+                    }
+
                     if (rest.endsWith("/toggle")) {
                         if (!"POST".equals(method)) {
                             sendError(exchange, 405, "Method not allowed");
