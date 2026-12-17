@@ -72,6 +72,8 @@ public class TodoServerTest {
         assertTrue(index.body.contains("data-filter=\"medium\""));
         assertTrue(index.body.contains("data-filter=\"low\""));
         assertTrue(index.body.contains("priority-badge"));
+        assertTrue(index.body.contains("id=\"appVersion\""));
+        assertTrue(index.body.contains("v1.0.0"));
 
         HttpResponse health = request("GET", "/health", null);
         assertEquals(200, health.status);
