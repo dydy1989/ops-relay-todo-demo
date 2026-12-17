@@ -113,6 +113,16 @@ public class TodoRepository {
         }
     }
 
+    public int deleteCompleted() {
+        String sql = "DELETE FROM todos WHERE completed = 1";
+        try (Connection conn = databaseManager.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            return ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to delete completed todos", e);
+        }
+    }
+
     private Todo mapRow(ResultSet rs) throws SQLException {
         return new Todo(
                 rs.getLong("id"),

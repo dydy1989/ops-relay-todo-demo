@@ -154,6 +154,57 @@ public class TodoServerTest {
         assertEquals(404, missing.status);
     }
 
+    @Test
+    public void testEditPreservesStateAndClearCompletedEndpoint() throws Exception {
+        Todo active = createTodo("Active item");
+        Todo completed = createTodo("Completed item");
+        Todo toggled = gson.fromJson(
+                request("POST", "/api/todos/" + completed.getId() + "/toggle", null).body,
+                Todo.class);
+        assertTrue(toggled.isCompleted());
+        String originalCreatedAt = toggled.getCreatedAt();
+
+        // PATCH editing just the title keeps completed flag and createdAt
+        HttpResponse patchResp = request("PATCH", "/api/todos/" + completed.getId(),
+                "{\"title\":\"  Renamed item  \"}");
+        assertEquals(200, patchResp.status);
+        Todo patched = gson.fromJson(patchResp.body, Todo.class);
+        assertEquals("Renamed item", patched.getTitle());
+        assertTrue(patched.isCompleted());
+        assertEquals(originalCreatedAt, patched.getCreatedAt());
+
+        // Cancel-before-confirm behavior: nothing is removed until DELETE is sent
+        HttpResponse listBeforeClear = request("GET", "/api/todos", null);
+        List<Todo> beforeClear = gson.fromJson(listBeforeClear.body, TODO_LIST_TYPE);
+        assertEquals(2, beforeClear.size());
+
+        // Clear completed removes only completed todos
+        HttpResponse clearResp = request("DELETE", "/api/todos/completed", null);
+        assertEquals(200, clearResp.status);
+        assertTrue(clearResp.body.contains("\"deleted\":1"));
+
+        HttpResponse listAfterClear = request("GET", "/api/todos", null);
+        List<Todo> afterClear = gson.fromJson(listAfterClear.body, TODO_LIST_TYPE);
+        assertEquals(1, afterClear.size());
+        assertEquals(active.getId(), afterClear.get(0).getId());
+        assertFalse(afterClear.get(0).isCompleted());
+
+        // Clearing again with no completed todos is a safe no-op
+        HttpResponse clearAgain = request("DELETE", "/api/todos/completed", null);
+        assertEquals(200, clearAgain.status);
+        assertTrue(clearAgain.body.contains("\"deleted\":0"));
+
+        // Unsupported method on bulk endpoint
+        HttpResponse wrongMethod = request("GET", "/api/todos/completed", null);
+        assertEquals(405, wrongMethod.status);
+    }
+
+    private Todo createTodo(String title) throws IOException {
+        HttpResponse response = request("POST", "/api/todos", "{\"title\":\"" + title + "\"}");
+        assertEquals(201, response.status);
+        return gson.fromJson(response.body, Todo.class);
+    }
+
     private HttpResponse request(String method, String path, String jsonBody) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + path).openConnection();
         conn.setRequestMethod(method);
