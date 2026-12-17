@@ -1,0 +1,60 @@
+name: Deploy to Mac Mini
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-ops-relay-todo-demo
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'dydy1989/ops-relay-todo-demo' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, macOS, ARM64, todo-demo-deploy]
+    timeout-minutes: 10
+    env:
+      PATH: /Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            -t "ops-relay-todo-demo:${GITHUB_SHA::7}" \
+            -t ops-relay-todo-demo:latest \
+            .
+
+      - name: Recreate and start container
+        run: |
+          docker rm -f ops-relay-todo-demo >/dev/null 2>&1 || true
+          docker run -d \
+            --name ops-relay-todo-demo \
+            --restart unless-stopped \
+            -p 127.0.0.1:18080:8080 \
+            -v ops-relay-todo-data:/app/data \
+            -e PORT=8080 \
+            -e TODO_DB_PATH=/app/data/todo.db \
+            ops-relay-todo-demo:latest
+
+      - name: Health check and prune unused images
+        run: |
+          ready=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/ >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$ready" -ne 1 ]; then
+            echo "Health check failed after 30 seconds"
+            docker logs --tail 50 ops-relay-todo-demo || true
+            exit 1
+          fi
+
+          docker image prune -f >/dev/null 2>&1 || true
