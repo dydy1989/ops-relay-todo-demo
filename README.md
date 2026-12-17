@@ -51,10 +51,10 @@ PORT=8080 TODO_DB_PATH=data/todo.db java -jar target/ops-relay-todo-demo-1.0.0.j
 | --- | --- | --- |
 | `GET` | `/` | 网页版 TodoList 前端页面 |
 | `GET` | `/health` | 健康检查，返回 `{"status":"ok"}` |
-| `GET` | `/api/todos` | 获取全部 Todo 列表（按 `id` 倒序） |
+| `GET` | `/api/todos` | 获取全部 Todo 列表（按优先级 high -> medium -> low 排序，同优先级按 `id` 倒序） |
 | `GET` | `/api/todos/{id}` | 获取单条 Todo |
-| `POST` | `/api/todos` | 新增 Todo，请求体：`{"title":"待办内容"}` |
-| `PUT` / `PATCH` | `/api/todos/{id}` | 更新 Todo，请求体：`{"title":"新标题","completed":true}` |
+| `POST` | `/api/todos` | 新增 Todo，请求体：`{"title":"待办内容","priority":"high"}`（`priority` 可选，仅支持 `high`/`medium`/`low`，默认 `medium`） |
+| `PUT` / `PATCH` | `/api/todos/{id}` | 更新 Todo，请求体：`{"title":"新标题","completed":true,"priority":"low"}`（未传字段保持原值） |
 | `POST` | `/api/todos/{id}/toggle` | 切换完成状态 |
 | `DELETE` | `/api/todos/{id}` | 删除指定 Todo |
 
@@ -64,7 +64,7 @@ PORT=8080 TODO_DB_PATH=data/todo.db java -jar target/ops-relay-todo-demo-1.0.0.j
 # 新增
 curl -s -X POST http://127.0.0.1:8080/api/todos \
   -H 'Content-Type: application/json' \
-  -d '{"title":"测试 ops-relay 自动修复"}'
+  -d '{"title":"测试 ops-relay 自动修复","priority":"high"}'
 
 # 查询列表
 curl -s http://127.0.0.1:8080/api/todos

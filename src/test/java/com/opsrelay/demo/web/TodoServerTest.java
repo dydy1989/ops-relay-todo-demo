@@ -66,6 +66,11 @@ public class TodoServerTest {
         HttpResponse index = request("GET", "/", null);
         assertEquals(200, index.status);
         assertTrue(index.body.contains("TodoList Demo"));
+        assertTrue(index.body.contains("priorityInput"));
+        assertTrue(index.body.contains("data-filter=\"high\""));
+        assertTrue(index.body.contains("data-filter=\"medium\""));
+        assertTrue(index.body.contains("data-filter=\"low\""));
+        assertTrue(index.body.contains("priority-badge"));
 
         HttpResponse health = request("GET", "/health", null);
         assertEquals(200, health.status);
@@ -83,6 +88,7 @@ public class TodoServerTest {
         assertEquals(201, createResp.status);
         Todo created = gson.fromJson(createResp.body, Todo.class);
         assertEquals("Buy milk", created.getTitle());
+        assertEquals("medium", created.getPriority());
         assertFalse(created.isCompleted());
 
         // List todos
@@ -122,6 +128,60 @@ public class TodoServerTest {
         // Confirm 404 after delete
         HttpResponse missing = request("GET", "/api/todos/" + created.getId(), null);
         assertEquals(404, missing.status);
+    }
+
+    @Test
+    public void testPriorityApiValidationOrderingAndPartialUpdate() throws Exception {
+        // Invalid priority on create is rejected.
+        HttpResponse invalidCreate = request("POST", "/api/todos", "{\"title\":\"Bad\",\"priority\":\"urgent\"}");
+        assertEquals(400, invalidCreate.status);
+
+        // Missing priority remains compatible and defaults to medium.
+        HttpResponse defaultResp = request("POST", "/api/todos", "{\"title\":\"Default task\"}");
+        assertEquals(201, defaultResp.status);
+        Todo defaultTodo = gson.fromJson(defaultResp.body, Todo.class);
+        assertEquals("medium", defaultTodo.getPriority());
+
+        HttpResponse lowResp = request("POST", "/api/todos", "{\"title\":\"Low task\",\"priority\":\"low\"}");
+        assertEquals(201, lowResp.status);
+        Todo lowTodo = gson.fromJson(lowResp.body, Todo.class);
+        assertEquals("low", lowTodo.getPriority());
+
+        HttpResponse highResp = request("POST", "/api/todos", "{\"title\":\"High task\",\"priority\":\"high\"}");
+        assertEquals(201, highResp.status);
+        Todo highTodo = gson.fromJson(highResp.body, Todo.class);
+        assertEquals("high", highTodo.getPriority());
+
+        // List is ordered high -> medium -> low.
+        HttpResponse listResp = request("GET", "/api/todos", null);
+        assertEquals(200, listResp.status);
+        List<Todo> todos = gson.fromJson(listResp.body, TODO_LIST_TYPE);
+        assertEquals(3, todos.size());
+        assertEquals(highTodo.getId(), todos.get(0).getId());
+        assertEquals(defaultTodo.getId(), todos.get(1).getId());
+        assertEquals(lowTodo.getId(), todos.get(2).getId());
+
+        // PATCH priority only updates priority, keeping title and completion.
+        HttpResponse patchResp = request("PATCH", "/api/todos/" + defaultTodo.getId(),
+                "{\"priority\":\"high\"}");
+        assertEquals(200, patchResp.status);
+        Todo patched = gson.fromJson(patchResp.body, Todo.class);
+        assertEquals("Default task", patched.getTitle());
+        assertEquals("high", patched.getPriority());
+        assertFalse(patched.isCompleted());
+
+        // Invalid priority on update is rejected and leaves data untouched.
+        HttpResponse invalidUpdate = request("PUT", "/api/todos/" + highTodo.getId(),
+                "{\"priority\":\"critical\"}");
+        assertEquals(400, invalidUpdate.status);
+
+        // Omitting priority on update keeps existing priority.
+        HttpResponse titleUpdate = request("PUT", "/api/todos/" + highTodo.getId(),
+                "{\"title\":\"High task renamed\"}");
+        assertEquals(200, titleUpdate.status);
+        Todo renamed = gson.fromJson(titleUpdate.body, Todo.class);
+        assertEquals("High task renamed", renamed.getTitle());
+        assertEquals("high", renamed.getPriority());
     }
 
     private HttpResponse request(String method, String path, String jsonBody) throws IOException {

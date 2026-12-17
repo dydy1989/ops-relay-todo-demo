@@ -105,7 +105,7 @@ public class TodoServer {
                     }
                     if ("POST".equals(method)) {
                         TodoPayload payload = parsePayload(exchange);
-                        Todo created = todoService.createTodo(payload.title);
+                        Todo created = todoService.createTodo(payload.title, payload.priority);
                         sendJson(exchange, 201, created);
                         return;
                     }
@@ -147,7 +147,7 @@ public class TodoServer {
                     }
                     if ("PUT".equals(method) || "PATCH".equals(method)) {
                         TodoPayload payload = parsePayload(exchange);
-                        Optional<Todo> updated = todoService.updateTodo(id, payload.title, payload.completed);
+                        Optional<Todo> updated = todoService.updateTodo(id, payload.title, payload.completed, payload.priority);
                         if (!updated.isPresent()) {
                             sendError(exchange, 404, "Todo not found: " + id);
                             return;
@@ -252,5 +252,6 @@ public class TodoServer {
     private static class TodoPayload {
         String title;
         Boolean completed;
+        String priority;
     }
 }
