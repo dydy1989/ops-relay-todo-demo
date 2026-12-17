@@ -212,7 +212,7 @@
     <div class="error" id="errorBox"></div>
 
     <form class="add-form" id="addForm">
-        <input type="text" id="titleInput" placeholder="输入新的待办事项..." maxlength="200" autocomplete="off" required>
+        <input type="text" id="titleInput" placeholder="输入新的待办事项..." maxlength="50" autocomplete="off">
         <button type="submit">添加</button>
     </form>
 
@@ -351,9 +351,7 @@
 
     addFormEl.addEventListener('submit', e => {
         e.preventDefault();
-        const title = titleInputEl.value.trim();
-        if (!title) return;
-        addTodo(title);
+        addTodo(titleInputEl.value);
     });
 
     document.querySelectorAll('.filters button').forEach(btn => {
