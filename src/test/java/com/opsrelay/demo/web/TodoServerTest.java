@@ -19,6 +19,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Type;
 import java.net.HttpURLConnection;
+import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -185,6 +186,9 @@ public class TodoServerTest {
     }
 
     private HttpResponse request(String method, String path, String jsonBody) throws IOException {
+        if ("PATCH".equalsIgnoreCase(method)) {
+            return rawRequest(method, path, jsonBody);
+        }
         HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + path).openConnection();
         conn.setRequestMethod(method);
         conn.setConnectTimeout(5000);
@@ -202,6 +206,62 @@ public class TodoServerTest {
         String body = stream != null ? readAll(stream) : "";
         conn.disconnect();
         return new HttpResponse(status, body);
+    }
+
+    private HttpResponse rawRequest(String method, String path, String jsonBody) throws IOException {
+        // Java 8's HttpURLConnection rejects PATCH, so send the request over a raw socket.
+        byte[] bodyBytes = jsonBody != null ? jsonBody.getBytes(StandardCharsets.UTF_8) : new byte[0];
+        StringBuilder head = new StringBuilder();
+        head.append(method).append(" ").append(path).append(" HTTP/1.1\r\n");
+        head.append("Host: 127.0.0.1:").append(server.getPort()).append("\r\n");
+        head.append("Connection: close\r\n");
+        if (jsonBody != null) {
+            head.append("Content-Type: application/json; charset=UTF-8\r\n");
+            head.append("Content-Length: ").append(bodyBytes.length).append("\r\n");
+        }
+        head.append("\r\n");
+
+        try (Socket socket = new Socket("127.0.0.1", server.getPort())) {
+            socket.setSoTimeout(5000);
+            OutputStream os = socket.getOutputStream();
+            os.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
+            os.write(bodyBytes);
+            os.flush();
+
+            byte[] raw = readAllBytes(socket.getInputStream());
+            int headerEnd = indexOfHeaderEnd(raw);
+            String headerText = new String(raw, 0, headerEnd, StandardCharsets.ISO_8859_1);
+            String statusLine = headerText.split("\r\n", 2)[0];
+            String[] parts = statusLine.split(" ");
+            int status = Integer.parseInt(parts[1]);
+            int bodyStart = headerEnd + 4;
+            String body = bodyStart <= raw.length
+                    ? new String(raw, bodyStart, raw.length - bodyStart, StandardCharsets.UTF_8)
+                    : "";
+            return new HttpResponse(status, body);
+        }
+    }
+
+    private byte[] readAllBytes(InputStream is) throws IOException {
+        try (InputStream in = is) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private int indexOfHeaderEnd(byte[] data) {
+        for (int i = 0; i + 3 < data.length; i++) {
+            if (data[i] == '\r' && data[i + 1] == '\n'
+                    && data[i + 2] == '\r' && data[i + 3] == '\n') {
+                return i;
+            }
+        }
+        throw new IllegalStateException("Malformed HTTP response: missing header terminator");
     }
 
     private String readAll(InputStream is) throws IOException {
