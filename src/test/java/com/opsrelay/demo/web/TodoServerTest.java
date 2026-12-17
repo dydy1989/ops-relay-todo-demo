@@ -67,6 +67,11 @@ public class TodoServerTest {
         HttpResponse index = request("GET", "/", null);
         assertEquals(200, index.status);
         assertTrue(index.body.contains("TodoList Demo"));
+        assertTrue(index.body.contains("priorityInput"));
+        assertTrue(index.body.contains("data-filter=\"high\""));
+        assertTrue(index.body.contains("data-filter=\"medium\""));
+        assertTrue(index.body.contains("data-filter=\"low\""));
+        assertTrue(index.body.contains("priority-badge"));
 
         HttpResponse health = request("GET", "/health", null);
         assertEquals(200, health.status);
@@ -102,6 +107,7 @@ public class TodoServerTest {
         assertEquals(201, createResp.status);
         Todo created = gson.fromJson(createResp.body, Todo.class);
         assertEquals("Buy milk", created.getTitle());
+        assertEquals("medium", created.getPriority());
         assertFalse(created.isCompleted());
 
         // List todos
@@ -156,6 +162,60 @@ public class TodoServerTest {
     }
 
     @Test
+    public void testPriorityApiValidationOrderingAndPartialUpdate() throws Exception {
+        // Invalid priority on create is rejected.
+        HttpResponse invalidCreate = request("POST", "/api/todos", "{\"title\":\"Bad\",\"priority\":\"urgent\"}");
+        assertEquals(400, invalidCreate.status);
+
+        // Missing priority remains compatible and defaults to medium.
+        HttpResponse defaultResp = request("POST", "/api/todos", "{\"title\":\"Default task\"}");
+        assertEquals(201, defaultResp.status);
+        Todo defaultTodo = gson.fromJson(defaultResp.body, Todo.class);
+        assertEquals("medium", defaultTodo.getPriority());
+
+        HttpResponse lowResp = request("POST", "/api/todos", "{\"title\":\"Low task\",\"priority\":\"low\"}");
+        assertEquals(201, lowResp.status);
+        Todo lowTodo = gson.fromJson(lowResp.body, Todo.class);
+        assertEquals("low", lowTodo.getPriority());
+
+        HttpResponse highResp = request("POST", "/api/todos", "{\"title\":\"High task\",\"priority\":\"high\"}");
+        assertEquals(201, highResp.status);
+        Todo highTodo = gson.fromJson(highResp.body, Todo.class);
+        assertEquals("high", highTodo.getPriority());
+
+        // List is ordered high -> medium -> low.
+        HttpResponse listResp = request("GET", "/api/todos", null);
+        assertEquals(200, listResp.status);
+        List<Todo> todos = gson.fromJson(listResp.body, TODO_LIST_TYPE);
+        assertEquals(3, todos.size());
+        assertEquals(highTodo.getId(), todos.get(0).getId());
+        assertEquals(defaultTodo.getId(), todos.get(1).getId());
+        assertEquals(lowTodo.getId(), todos.get(2).getId());
+
+        // PATCH priority only updates priority, keeping title and completion.
+        HttpResponse patchResp = request("PATCH", "/api/todos/" + defaultTodo.getId(),
+                "{\"priority\":\"high\"}");
+        assertEquals(200, patchResp.status);
+        Todo patched = gson.fromJson(patchResp.body, Todo.class);
+        assertEquals("Default task", patched.getTitle());
+        assertEquals("high", patched.getPriority());
+        assertFalse(patched.isCompleted());
+
+        // Invalid priority on update is rejected and leaves data untouched.
+        HttpResponse invalidUpdate = request("PUT", "/api/todos/" + highTodo.getId(),
+                "{\"priority\":\"critical\"}");
+        assertEquals(400, invalidUpdate.status);
+
+        // Omitting priority on update keeps existing priority.
+        HttpResponse titleUpdate = request("PUT", "/api/todos/" + highTodo.getId(),
+                "{\"title\":\"High task renamed\"}");
+        assertEquals(200, titleUpdate.status);
+        Todo renamed = gson.fromJson(titleUpdate.body, Todo.class);
+        assertEquals("High task renamed", renamed.getTitle());
+        assertEquals("high", renamed.getPriority());
+    }
+
+    @Test
     public void testEditPreservesStateAndClearCompletedEndpoint() throws Exception {
         Todo active = createTodo("Active item");
         Todo completed = createTodo("Completed item");
@@ -207,9 +267,9 @@ public class TodoServerTest {
     }
 
     private HttpResponse request(String method, String path, String jsonBody) throws IOException {
-        if ("PATCH".equals(method)) {
-            // HttpURLConnection rejects PATCH on JDK 8, so send it over a raw socket.
-            return requestWithRawPatch(path, jsonBody);
+        if ("PATCH".equalsIgnoreCase(method)) {
+            // Java 8's HttpURLConnection rejects PATCH, so send it over a raw socket.
+            return rawRequest(method, path, jsonBody);
         }
         HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + path).openConnection();
         conn.setRequestMethod(method);
@@ -230,49 +290,59 @@ public class TodoServerTest {
         return new HttpResponse(status, body);
     }
 
-    private HttpResponse requestWithRawPatch(String path, String jsonBody) throws IOException {
-        byte[] bodyBytes = jsonBody == null
-                ? new byte[0]
-                : jsonBody.getBytes(StandardCharsets.UTF_8);
-        String headers = "PATCH " + path + " HTTP/1.1\r\n"
-                + "Host: 127.0.0.1:" + server.getPort() + "\r\n"
-                + "Content-Type: application/json; charset=UTF-8\r\n"
-                + "Content-Length: " + bodyBytes.length + "\r\n"
-                + "Connection: close\r\n\r\n";
+    private HttpResponse rawRequest(String method, String path, String jsonBody) throws IOException {
+        byte[] bodyBytes = jsonBody != null ? jsonBody.getBytes(StandardCharsets.UTF_8) : new byte[0];
+        StringBuilder head = new StringBuilder();
+        head.append(method).append(" ").append(path).append(" HTTP/1.1\r\n");
+        head.append("Host: 127.0.0.1:").append(server.getPort()).append("\r\n");
+        head.append("Connection: close\r\n");
+        if (jsonBody != null) {
+            head.append("Content-Type: application/json; charset=UTF-8\r\n");
+            head.append("Content-Length: ").append(bodyBytes.length).append("\r\n");
+        }
+        head.append("\r\n");
+
         try (Socket socket = new Socket("127.0.0.1", server.getPort())) {
             socket.setSoTimeout(5000);
             OutputStream os = socket.getOutputStream();
-            os.write(headers.getBytes(StandardCharsets.US_ASCII));
+            os.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
             os.write(bodyBytes);
             os.flush();
 
+            byte[] raw = readAllBytes(socket.getInputStream());
+            int headerEnd = indexOfHeaderEnd(raw);
+            String headerText = new String(raw, 0, headerEnd, StandardCharsets.ISO_8859_1);
+            String statusLine = headerText.split("\r\n", 2)[0];
+            String[] parts = statusLine.split(" ");
+            int status = Integer.parseInt(parts[1]);
+            int bodyStart = headerEnd + 4;
+            String body = bodyStart <= raw.length
+                    ? new String(raw, bodyStart, raw.length - bodyStart, StandardCharsets.UTF_8)
+                    : "";
+            return new HttpResponse(status, body);
+        }
+    }
+
+    private byte[] readAllBytes(InputStream is) throws IOException {
+        try (InputStream in = is) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            InputStream in = socket.getInputStream();
             byte[] buf = new byte[4096];
             int n;
             while ((n = in.read(buf)) != -1) {
                 out.write(buf, 0, n);
             }
-            byte[] raw = out.toByteArray();
-            int headerEnd = -1;
-            for (int i = 0; i + 3 < raw.length; i++) {
-                if (raw[i] == '\r' && raw[i + 1] == '\n'
-                        && raw[i + 2] == '\r' && raw[i + 3] == '\n') {
-                    headerEnd = i;
-                    break;
-                }
-            }
-            if (headerEnd < 0) {
-                throw new IOException("Malformed HTTP response");
-            }
-            String head = new String(raw, 0, headerEnd, StandardCharsets.US_ASCII);
-            String statusLine = head.split("\r\n", 2)[0];
-            String[] statusParts = statusLine.split(" ");
-            int status = Integer.parseInt(statusParts[1]);
-            String body = new String(raw, headerEnd + 4, raw.length - headerEnd - 4,
-                    StandardCharsets.UTF_8);
-            return new HttpResponse(status, body);
+            return out.toByteArray();
         }
+    }
+
+    private int indexOfHeaderEnd(byte[] data) {
+        for (int i = 0; i + 3 < data.length; i++) {
+            if (data[i] == '\r' && data[i + 1] == '\n'
+                    && data[i + 2] == '\r' && data[i + 3] == '\n') {
+                return i;
+            }
+        }
+        throw new IllegalStateException("Malformed HTTP response: missing header terminator");
     }
 
     private String repeat(String value, int count) {
